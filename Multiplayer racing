@@ -1,0 +1,206 @@
+{
+  "name": "multiplayer-racing-game",
+  "version": "1.0.0",
+  "main": "server.js",
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.7.2"
+  }
+}
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+const PORT = process.env.PORT || 3000;
+const ADMIN_PASSWORD = "admin123"; // CHANGE THIS
+
+// 🚗 Cars
+const cars = {
+  basic: { name: "Basic", speed: 5 },
+  sport: { name: "Sport", speed: 8 },
+  pro: { name: "Pro", speed: 12 }
+};
+
+// ⚙️ Upgrade effects
+const upgradeEffects = {
+  engine: 1.5,
+  nitro: 3
+};
+
+let players = {};
+
+app.use(express.static("public"));
+
+io.on("connection", (socket) => {
+  console.log("Connected:", socket.id);
+
+  players[socket.id] = {
+    id: socket.id,
+    x: 50,
+    laps: 0,
+    car: "basic",
+    baseSpeed: cars.basic.speed,
+    speed: cars.basic.speed,
+    upgrades: { engine: 0, nitro: 0 }
+  };
+
+  io.emit("players", players);
+
+  socket.on("move", () => {
+    players[socket.id].x += players[socket.id].speed;
+    io.emit("players", players);
+  });
+
+  socket.on("selectCar", (car) => {
+    if (cars[car]) {
+      players[socket.id].car = car;
+      players[socket.id].baseSpeed = cars[car].speed;
+      players[socket.id].speed = calcSpeed(players[socket.id]);
+      io.emit("players", players);
+    }
+  });
+
+  socket.on("upgrade", (type) => {
+    if (players[socket.id].upgrades[type] !== undefined) {
+      players[socket.id].upgrades[type]++;
+      players[socket.id].speed = calcSpeed(players[socket.id]);
+      io.emit("players", players);
+    }
+  });
+
+  socket.on("nitro", () => {
+    const p = players[socket.id];
+    if (p.upgrades.nitro > 0) {
+      p.speed += p.upgrades.nitro * upgradeEffects.nitro;
+      setTimeout(() => {
+        p.speed = calcSpeed(p);
+      }, 2000);
+    }
+  });
+
+  // 🔐 Admin
+  socket.on("adminLogin", (pass) => {
+    if (pass === ADMIN_PASSWORD) socket.emit("adminSuccess");
+    else socket.emit("adminFail");
+  });
+
+  socket.on("adminUpgrade", ({ playerId, type }) => {
+    if (players[playerId]) {
+      players[playerId].upgrades[type]++;
+      players[playerId].speed = calcSpeed(players[playerId]);
+      io.emit("players", players);
+    }
+  });
+
+  socket.on("disconnect", () => {
+    delete players[socket.id];
+    io.emit("players", players);
+  });
+});
+
+function calcSpeed(p) {
+  return p.baseSpeed + p.upgrades.engine * upgradeEffects.engine;
+}
+
+server.listen(PORT, () => {
+  console.log("Running on port", PORT);
+});
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Racing Game</title>
+</head>
+<body>
+<h2>🏎 Multiplayer Racing</h2>
+
+<h3>🚗 Garage</h3>
+<select id="car">
+  <option value="basic">Basic</option>
+  <option value="sport">Sport</option>
+  <option value="pro">Pro</option>
+</select>
+<button onclick="selectCar()">Select</button>
+
+<h3>⚙️ Upgrades</h3>
+<button onclick="upgrade('engine')">Engine +</button>
+<button onclick="nitro()">🔥 Nitro</button>
+
+<canvas id="game" width="800" height="200"></canvas>
+
+<h3>🏆 Leaderboard</h3>
+<ul id="leaderboard"></ul>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
+const socket = io();
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let players = {};
+
+socket.on("players", data => {
+  players = data;
+  draw();
+  updateBoard();
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") socket.emit("move");
+});
+
+function selectCar() {
+  socket.emit("selectCar", document.getElementById("car").value);
+}
+
+function upgrade(type) {
+  socket.emit("upgrade", type);
+}
+
+function nitro() {
+  socket.emit("nitro");
+}
+
+function draw() {
+  ctx.clearRect(0,0,800,200);
+  let y = 30;
+  Object.values(players).forEach(p => {
+    ctx.fillRect(p.x, y, 30, 15);
+    y += 30;
+  });
+}
+
+function updateBoard() {
+  const ul = document.getElementById("leaderboard");
+  ul.innerHTML = "";
+  Object.values(players).forEach(p => {
+    const li = document.createElement("li");
+    li.textContent = `${p.car} | Speed:${p.speed}`;
+    ul.appendChild(li);
+  });
+}
+<!DOCTYPE html>
+<html>
+<body>
+<h2>🔐 Admin Panel</h2>
+
+<input id="pass" type="password" placeholder="Password">
+<button onclick="login()">Login</button>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>
+const socket = io();
+
+function login() {
+  socket.emit("adminLogin", document.getElementById("pass").value);
+}
+
+socket.on("adminSuccess", () => alert("Admin Access Granted"));
+socket.on("adminFail", () => alert("Wrong Password"));
+
